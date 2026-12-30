@@ -1,2 +1,16 @@
-# tow-and-throw-release
-Release automation for public Tow &amp; Throw build artifacts. No private game source.
+# Tow & Throw public content verifier
+This service stages **already-public** browser content for existing installed shells. No game source, native shell source, account database, signing identity, external packages, or publishing credentials are stored here. A green rehearsal is not a game update.
+
+**Rehearsal:** owner dispatches the workflow on main with the independently approved public commit and SHA-256 of reviewed/manifest.json. It checks all published files on Pages against that immutable git commit, authenticates the previous feed, and exercises the signer using a temporary local identity. No test artifact is retained. The committed initial release is rehearsal-only because this exact runtime has already shipped.
+
+**Required operator safeguards before adding any secret:** restrict main against unauthorized pushes, deletion, and force pushes; restrict the production environment to main and require named reviewer approval without administrator bypass. For a solo operator, self-review must be allowed to approve their own manual deployment. Keep rehearsal secret-free. Run gate-check once: observe a pending approval from the named reviewer, explicitly approve it, and verify only disposable test code ran. Do not initialize production credentials if the required gate is absent. Anyone with sufficient GitHub administrative control can modify repository protections; enable strong 2FA and review access. No secrets belong in chat, issues, logs, artifacts or commits.
+
+**New content:** first publish and test the browser version. Keep signer main locked. Review its exact **active** runtime inventory (the public repo intentionally retains older hashed assets), public commit, previous signed ZIP hash/version and localized notes. Dispatch `rehearsal-new`, then `production` with that same approved commit, independently obtained manifest digest, and the same data-only JSON (up to 48,000 UTF-8 bytes):
+
+```json
+{"manifest":{"assets/game-example.js":"<sha256>","index.html":"<sha256>"},"previous_version":"1798642208808","previous_zip_sha256":"<sha256>","notes":{"version":"1.15","ru":["Описание изменения."],"en":["What changed."]}}
+```
+
+Digest format: SHA-256 of UTF-8 manifest JSON with sorted keys, two-space indentation, non-ASCII unescaped and one final newline. The example contains placeholders and is not dispatchable. Neither inputs nor reviewed runtime bytes are interpreted as commands. The list excludes assets retained only for old versions. A new approved runtime requires no signer code edit. No content-only release changes native apps or store metadata. The production environment is the only home for TOW_SIGNING_P12_B64 and TOW_SIGNING_PASSWORD. Receipt SHA-256, certificate and updater public-key fingerprints are checked. Production re-acquires the public bytes after approval and refuses an already-shipped runtime. Only a signed package, its canonical tow-v1 descriptor and public provenance are retained. The PKCS12 here must match the installed shells; it is also valuable outside this workflow. Hosted runners, administrators and platform controls remain part of the trust boundary.
+
+**Publishing is separate:** obtain approval for the exact artifact and destination. Reverify its signature and ZIP hash, verify production main and previous feed against the provenance, and publish ZIP plus descriptor together in a non-forced commit based on that exact head. Preserve predecessor archives. Abort if main or its feed moved. Check live Pages and an installed client. This workflow has no publishing token or automatic dispatch, and does not build APKs.

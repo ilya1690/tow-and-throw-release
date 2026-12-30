@@ -1,0 +1,112 @@
+name: Verify public game content
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Rehearse, test operator approval, or stage a verified signed candidate
+        required: true
+        default: rehearsal
+        type: choice
+        options: [rehearsal, rehearsal-new, gate-check, production]
+      public_commit:
+        description: Already-published browser main commit (40 lowercase hex)
+        required: true
+        type: string
+      manifest_sha256:
+        description: Independently reviewed canonical browser manifest SHA-256
+        required: true
+        type: string
+      release_data:
+        description: New releases only. JSON object with manifest, notes, previous_version and previous_zip_sha256.
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: tow-content-signing
+  cancel-in-progress: false
+env:
+  REQUEST_MODE: ${{ inputs.mode }}
+  RELEASE_DATA: ${{ inputs.release_data }}
+  PUBLIC_COMMIT: ${{ inputs.public_commit }}
+  EXPECTED_SHA256: ${{ inputs.manifest_sha256 }}
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'ilya1690/tow-and-throw-release' && github.actor == 'ilya1690' && github.triggering_actor == 'ilya1690'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: tow-rehearsal
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate already-public files; test disposable identity only
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I tools/test-input.py
+          /usr/bin/python3 -I tools/public_input.py snapshot
+          /usr/bin/python3 -I tools/test-cloud-update.py --dist "$RUNNER_TEMP/tow-public/dist"
+          /usr/bin/python3 -I tools/public_input.py recheck
+  protected:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'ilya1690/tow-and-throw-release' && github.actor == 'ilya1690' && github.triggering_actor == 'ilya1690' && (inputs.mode == 'gate-check' || inputs.mode == 'production')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: tow-production-signing
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Reacquire approved public inputs on fresh runner after approval
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --exit-code https://github.com/ilya1690/tow-and-throw-release.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          /usr/bin/python3 -I tools/public_input.py snapshot
+      - name: Gate probe (no production secrets referenced)
+        if: inputs.mode == 'gate-check'
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I tools/test-cloud-update.py --dist "$RUNNER_TEMP/tow-public/dist"
+          /usr/bin/python3 -I tools/public_input.py recheck
+      - name: Refuse duplicate runtime and stale review before accessing identity
+        if: inputs.mode == 'production'
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --exit-code https://github.com/ilya1690/tow-and-throw-release.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          /usr/bin/python3 -I tools/public_input.py production-ready
+      - name: Sign locally; no network calls or game execution
+        if: inputs.mode == 'production'
+        env:
+          TOW_P12_B64: ${{ secrets.TOW_SIGNING_P12_B64 }}
+          TOW_PASSWORD: ${{ secrets.TOW_SIGNING_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          if [[ -z "$TOW_P12_B64" || -z "$TOW_PASSWORD" ]]; then echo "Missing protected signing configuration"; exit 1; fi
+          keydir="$(mktemp -d "$RUNNER_TEMP/tow-identity.XXXXXXXX")"
+          trap 'rm -rf -- "$keydir"' EXIT
+          printf '%s' "$TOW_P12_B64" | base64 --decode > "$keydir/preview.p12"
+          printf '%s' "$TOW_PASSWORD" > "$keydir/password"
+          unset TOW_P12_B64 TOW_PASSWORD
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          /usr/bin/python3 -I tools/prepare-cloud-update.py --dist "$RUNNER_TEMP/tow-public/dist" --manifest "$RUNNER_TEMP/tow-reviewed/manifest.json" --manifest-sha256 "$EXPECTED_SHA256" --previous-feed "$RUNNER_TEMP/tow-public/previous.txt" --cert-sha256 94ae9b8c0c8a14c4b85214332c58bce075827527e9df0168f5f2b221061e10b9 --version "$(date +%s%3N)" --notes "$RUNNER_TEMP/tow-reviewed/notes.json" --signer-dir "$keydir" --output "$RUNNER_TEMP/tow-public/candidate"
+      - name: Independently verify signed bytes and unchanged public state
+        if: inputs.mode == 'production'
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --exit-code https://github.com/ilya1690/tow-and-throw-release.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          /usr/bin/python3 -I tools/public_input.py final
+      - name: Retain verified candidate only (never publish)
+        if: inputs.mode == 'production'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-content-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tow-public/candidate/updates/latest.txt
+            ${{ runner.temp }}/tow-public/candidate/updates/*.zip
+            ${{ runner.temp }}/tow-public/candidate/release-info.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false

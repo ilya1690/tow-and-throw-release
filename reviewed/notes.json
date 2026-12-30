@@ -1,0 +1,16 @@
+{
+  "version": "1.14",
+  "ru": [
+    "У районов разные подъезды к воде и места въезда к причалу.",
+    "Покупку машины сопровождает полноэкранная сборка в мастерской.",
+    "Переходы между разделами лобби стали плавными.",
+    "У припаркованных машин больше не мерцает кузов; выхлоп и звук двигателя сохранены."
+  ],
+  "en": [
+    "Districts now have distinct waterfront approaches and pier entrances.",
+    "Vehicle purchases get a full-screen workshop assembly sequence.",
+    "Lobby menu and tab changes now transition smoothly.",
+    "Parked vehicles no longer shimmer; exhaust and engine sound remain."
+  ]
+}
+
